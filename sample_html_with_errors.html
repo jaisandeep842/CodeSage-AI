@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Vulnerable Test Page</title>
+</head>
+<body>
+  <h1>User Profile</h1>
+  <div class="user-container">
+    <p>Welcome to CodeSage AI testing</p>
+
+  <!-- Missing closing div tag above -->
+
+  <a href="javascript:alert('XSS Attack')">Click for coupon</a>
+
+  <script>
+    // DOM-based XSS via unsanitized location hash
+    var payload = window.location.hash.substring(1);
+    document.write("<div>Hello " + payload + "</div>");
+
+    // Arbitrary code execution
+    eval(payload);
+  </script>
+</body>
+</html>
