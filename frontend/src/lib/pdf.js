@@ -56,8 +56,9 @@ export function generateReviewPdf(review, currentUser) {
   const genDate = new Date().toLocaleString();
   doc.text(`Generated: ${genDate}`, margin, y);
   doc.text(`Review ID: ${review.id || "N/A"}`, margin + 70, y);
-  if (currentUser?.email) {
-    doc.text(`Requested By: ${currentUser.name || currentUser.email}`, margin + 130, y);
+  const requester = currentUser?.name || currentUser?.full_name || currentUser?.email || currentUser?.phone;
+  if (requester) {
+    doc.text(`Requested By: ${String(requester).slice(0, 32)}`, margin + 130, y);
   }
   y += 6;
 

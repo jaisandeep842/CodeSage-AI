@@ -1971,3 +1971,232 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     align-items: flex-start;
   }
 }
+
+/* ==============================================================================
+   Profile Avatar, Navbar Dropdown & Account Verification UI
+   ============================================================================== */
+
+.neu-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--primary-gradient);
+  color: #ffffff;
+  font-weight: 700;
+  border: 2px solid rgba(139, 92, 246, 0.35);
+  box-shadow: var(--neu-shadow-raised-sm);
+}
+
+.neu-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.neu-avatar-initials {
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+
+.neu-profile-dropdown-wrap {
+  position: relative;
+}
+
+.neu-profile-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: var(--border-subtle);
+  box-shadow: var(--neu-shadow-raised-sm);
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 600;
+  transition: var(--transition);
+}
+
+.neu-profile-trigger:hover {
+  border-color: rgba(139, 92, 246, 0.35);
+}
+
+.neu-chevron {
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.neu-chevron.open {
+  transform: rotate(180deg);
+}
+
+.neu-profile-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 235px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-elevated);
+  border: var(--border-subtle);
+  box-shadow: var(--neu-shadow-raised);
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.neu-dropdown-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+.neu-dropdown-identity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.neu-dropdown-identity strong {
+  color: var(--text-main);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.neu-dropdown-identity span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.neu-dropdown-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.neu-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: none;
+  transition: var(--transition);
+}
+
+.neu-dropdown-item:hover {
+  background: rgba(139, 92, 246, 0.12);
+  color: var(--text-main);
+}
+
+.neu-dropdown-item.danger {
+  color: var(--danger);
+}
+
+.neu-dropdown-item.danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.neu-avatar-upload-box {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  box-shadow: var(--neu-shadow-inset-sm);
+  border: var(--border-subtle);
+}
+
+.neu-avatar-upload-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.neu-contact-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: var(--border-subtle);
+}
+
+.neu-contact-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.neu-contact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.neu-contact-value {
+  color: var(--text-main);
+  font-size: 0.92rem;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.neu-verified-pill {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--text-muted);
+}
+
+.neu-verified-pill.verified {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--success);
+}
+
+.neu-inline-verify-box {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  border: var(--border-subtle);
+}
+
+@media (max-width: 768px) {
+  .neu-profile-trigger .neu-user-name,
+  .neu-profile-trigger .neu-chevron {
+    display: none;
+  }
+
+  .neu-profile-trigger {
+    padding: 3px;
+  }
+
+  .neu-avatar-upload-box {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

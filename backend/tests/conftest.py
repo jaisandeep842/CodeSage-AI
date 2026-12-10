@@ -15,6 +15,10 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["JWT_SECRET"] = "test-secret-key-at-least-32-characters-long"
 os.environ["UPLOAD_DIR"] = os.path.join(tempfile.gettempdir(), "codesage_test_uploads").replace("\\", "/")
 os.environ["GROQ_API_KEY"] = "mock-groq-key"
+os.environ["SUPABASE_URL"] = ""
+os.environ["SUPABASE_ANON_KEY"] = ""
+os.environ["SUPABASE_JWT_SECRET"] = ""
+os.environ["SUPABASE_SERVICE_ROLE_KEY"] = ""
 
 import app.db
 import app.models

@@ -46,14 +46,31 @@ class StorageService(ABC):
         """Cleans up temporary chunks for an upload."""
         pass
 
+    @abstractmethod
+    def save_avatar_bytes(self, user_id: str, ext: str, data: bytes) -> str:
+        """Saves a user profile avatar securely. Returns avatar filename key."""
+        pass
+
+    @abstractmethod
+    def read_avatar_bytes(self, avatar_key: str) -> bytes:
+        """Reads stored profile avatar bytes."""
+        pass
+
+    @abstractmethod
+    def delete_avatar(self, avatar_key: str) -> None:
+        """Deletes a stored profile avatar if it exists."""
+        pass
+
 
 class LocalStorageService(StorageService):
     def __init__(self, base_dir: Optional[str] = None):
         self.base_dir = os.path.abspath(base_dir or settings.UPLOAD_DIR)
         self.chunks_dir = os.path.join(self.base_dir, "chunks")
         self.files_dir = os.path.join(self.base_dir, "files")
+        self.avatars_dir = os.path.join(self.base_dir, "avatars")
         os.makedirs(self.chunks_dir, exist_ok=True)
         os.makedirs(self.files_dir, exist_ok=True)
+        os.makedirs(self.avatars_dir, exist_ok=True)
 
     def _get_upload_chunk_dir(self, upload_id: str) -> str:
         # Prevent path traversal by sanitizing upload_id
@@ -158,6 +175,29 @@ class LocalStorageService(StorageService):
         if os.path.exists(upload_chunk_dir):
             shutil.rmtree(upload_chunk_dir, ignore_errors=True)
 
+    def save_avatar_bytes(self, user_id: str, ext: str, data: bytes) -> str:
+        safe_uid = "".join(c for c in user_id if c.isalnum() or c in "-_")
+        safe_ext = ext.lower() if ext.startswith(".") else f".{ext.lower()}"
+        avatar_key = f"{safe_uid}_{uuid.uuid4().hex[:12]}{safe_ext}"
+        dest_path = os.path.join(self.avatars_dir, avatar_key)
+        with open(dest_path, "wb") as f:
+            f.write(data)
+        return avatar_key
+
+    def read_avatar_bytes(self, avatar_key: str) -> bytes:
+        file_path = os.path.join(self.avatars_dir, os.path.basename(avatar_key))
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Avatar {avatar_key} not found")
+        with open(file_path, "rb") as f:
+            return f.read()
+
+    def delete_avatar(self, avatar_key: str) -> None:
+        if not avatar_key:
+            return
+        file_path = os.path.join(self.avatars_dir, os.path.basename(avatar_key))
+        if os.path.exists(file_path):
+            os.remove(file_path)
+
 
 class S3StorageService(StorageService):
     """
@@ -181,6 +221,13 @@ class S3StorageService(StorageService):
 
     def save_chunk(self, upload_id: str, index: int, data: bytes) -> int:
         return self.local_fallback.save_chunk(upload_id, index, data)
+
+    def save_file_bytes(self, original_filename: str, data: bytes) -> str:
+        storage_key = self.local_fallback.save_file_bytes(original_filename, data)
+        if self.s3_client and self.bucket:
+            local_path = os.path.join(self.local_fallback.files_dir, storage_key)
+            self.s3_client.upload_file(local_path, self.bucket, storage_key)
+        return storage_key
 
     def assemble_chunks(self, upload_id: str, expected_sha256: str, original_filename: str) -> Tuple[str, int, str]:
         storage_key, total_size, calculated_sha256 = self.local_fallback.assemble_chunks(
@@ -207,6 +254,31 @@ class S3StorageService(StorageService):
 
     def cleanup_upload(self, upload_id: str) -> None:
         self.local_fallback.cleanup_upload(upload_id)
+
+    def save_avatar_bytes(self, user_id: str, ext: str, data: bytes) -> str:
+        avatar_key = self.local_fallback.save_avatar_bytes(user_id, ext, data)
+        if self.s3_client and self.bucket:
+            local_path = os.path.join(self.local_fallback.avatars_dir, avatar_key)
+            self.s3_client.upload_file(local_path, self.bucket, f"avatars/{avatar_key}")
+        return avatar_key
+
+    def read_avatar_bytes(self, avatar_key: str) -> bytes:
+        try:
+            return self.local_fallback.read_avatar_bytes(avatar_key)
+        except FileNotFoundError:
+            if self.s3_client and self.bucket:
+                local_path = os.path.join(self.local_fallback.avatars_dir, os.path.basename(avatar_key))
+                self.s3_client.download_file(self.bucket, f"avatars/{os.path.basename(avatar_key)}", local_path)
+                return self.local_fallback.read_avatar_bytes(avatar_key)
+            raise
+
+    def delete_avatar(self, avatar_key: str) -> None:
+        self.local_fallback.delete_avatar(avatar_key)
+        if avatar_key and self.s3_client and self.bucket:
+            try:
+                self.s3_client.delete_object(Bucket=self.bucket, Key=f"avatars/{os.path.basename(avatar_key)}")
+            except Exception:
+                pass
 
 
 _storage_singleton: Optional[StorageService] = None

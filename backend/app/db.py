@@ -38,8 +38,8 @@ def init_db_schema():
     Base.metadata.create_all(bind=engine)
     if str(engine.url).startswith("sqlite"):
         import sqlite3
-        raw_path = str(engine.url).replace("sqlite:///", "").replace("sqlite://", "").split("?")[0]
-        if raw_path and os.path.exists(raw_path):
+        raw_path = engine.url.database
+        if raw_path and raw_path != ":memory:" and os.path.exists(raw_path):
             conn = sqlite3.connect(raw_path)
             cursor = conn.cursor()
 
@@ -48,6 +48,77 @@ def init_db_schema():
                     cursor.execute(f"ALTER TABLE {table} ADD COLUMN {col_def}")
                 except Exception:
                     pass
+
+            # Migrate users table if email is NOT NULL or new profile columns are missing
+            cursor.execute("PRAGMA table_info(users)")
+            user_cols = {row[1]: row for row in cursor.fetchall()}
+            email_notnull = bool(user_cols.get("email") and user_cols["email"][3] == 1)
+            needed_user_cols = {
+                "full_name", "phone", "avatar_url",
+                "email_verified", "phone_verified", "updated_at"
+            }
+
+            if email_notnull:
+                cursor.execute("PRAGMA foreign_keys=OFF")
+                cursor.execute("DROP TABLE IF EXISTS users_migrated")
+                cursor.execute("""
+                    CREATE TABLE users_migrated (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        name VARCHAR(255) NOT NULL,
+                        full_name VARCHAR(255),
+                        email VARCHAR(255),
+                        phone VARCHAR(32),
+                        avatar_url TEXT,
+                        email_verified BOOLEAN NOT NULL DEFAULT 0,
+                        phone_verified BOOLEAN NOT NULL DEFAULT 0,
+                        password_hash VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    )
+                """)
+                has_full_name = "full_name" in user_cols
+                has_phone = "phone" in user_cols
+                has_avatar = "avatar_url" in user_cols
+                has_ev = "email_verified" in user_cols
+                has_pv = "phone_verified" in user_cols
+                has_updated = "updated_at" in user_cols
+
+                cursor.execute(f"""
+                    INSERT INTO users_migrated (
+                        id, name, full_name, email, phone, avatar_url,
+                        email_verified, phone_verified, password_hash, created_at, updated_at
+                    )
+                    SELECT
+                        id,
+                        name,
+                        {"COALESCE(full_name, name)" if has_full_name else "name"},
+                        email,
+                        {"phone" if has_phone else "NULL"},
+                        {"avatar_url" if has_avatar else "NULL"},
+                        {"COALESCE(email_verified, 0)" if has_ev else "0"},
+                        {"COALESCE(phone_verified, 0)" if has_pv else "0"},
+                        password_hash,
+                        created_at,
+                        {"COALESCE(updated_at, created_at)" if has_updated else "created_at"}
+                    FROM users
+                """)
+                cursor.execute("DROP TABLE users")
+                cursor.execute("ALTER TABLE users_migrated RENAME TO users")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)")
+                cursor.execute("PRAGMA foreign_keys=ON")
+            else:
+                if not needed_user_cols.issubset(set(user_cols.keys())):
+                    add_col("users", "full_name VARCHAR(255)")
+                    add_col("users", "phone VARCHAR(32)")
+                    add_col("users", "avatar_url TEXT")
+                    add_col("users", "email_verified BOOLEAN NOT NULL DEFAULT 0")
+                    add_col("users", "phone_verified BOOLEAN NOT NULL DEFAULT 0")
+                    add_col("users", "updated_at DATETIME")
+                    cursor.execute("UPDATE users SET full_name = name WHERE full_name IS NULL")
+                    cursor.execute("UPDATE users SET updated_at = created_at WHERE updated_at IS NULL")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)")
+                cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)")
 
             add_col("files", "relative_path VARCHAR(1000)")
             add_col("reviews", "is_project INTEGER DEFAULT 0")
@@ -59,4 +130,23 @@ def init_db_schema():
 
             conn.commit()
             conn.close()
+    else:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ALTER COLUMN email DROP NOT NULL"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(255)"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(32)"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT FALSE"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"))
+            conn.execute(text("UPDATE users SET full_name = name WHERE full_name IS NULL"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"))
+            conn.execute(text("ALTER TABLE files ADD COLUMN IF NOT EXISTS relative_path VARCHAR(1000)"))
+            conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_project INTEGER DEFAULT 0"))
+            conn.execute(text("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS project_name VARCHAR(500)"))
+            conn.execute(text("ALTER TABLE findings ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'Programming Errors'"))
+            conn.execute(text("ALTER TABLE findings ADD COLUMN IF NOT EXISTS why_it_matters TEXT"))
+            conn.execute(text("ALTER TABLE findings ADD COLUMN IF NOT EXISTS original_code TEXT"))
+            conn.execute(text("ALTER TABLE findings ADD COLUMN IF NOT EXISTS suggested_patch TEXT"))
 

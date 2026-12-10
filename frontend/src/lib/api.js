@@ -1,9 +1,60 @@
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
+import { refreshSupabaseSessionSingleFlight, isSupabaseConfigured } from "./supabase.js";
+
+const env = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
+const BASE_URL = (env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
+
+let _tokenRefreshOverride = null;
+let _sharedRefreshPromise = null;
+
+export function setTokenRefreshHandler(fn) {
+  _tokenRefreshOverride = typeof fn === "function" ? fn : null;
+}
+
+export function notifySessionExpired() {
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem("codesage_token");
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("codesage:session-expired"));
+  }
+}
 
 /**
- * Standard fetch wrapper that handles JSON errors and auth tokens.
+ * Single-flight access token refresh shared across all concurrent 401 API calls.
  */
-async function request(endpoint, options = {}) {
+export async function refreshAccessTokenSingleFlight() {
+  if (_sharedRefreshPromise) {
+    return _sharedRefreshPromise;
+  }
+
+  _sharedRefreshPromise = (async () => {
+    try {
+      if (_tokenRefreshOverride) {
+        const nextToken = await _tokenRefreshOverride();
+        if (nextToken && typeof localStorage !== "undefined") {
+          localStorage.setItem("codesage_token", nextToken);
+        }
+        return nextToken || null;
+      }
+      if (!isSupabaseConfigured) {
+        return null;
+      }
+      const session = await refreshSupabaseSessionSingleFlight();
+      return session?.access_token || null;
+    } catch {
+      return null;
+    } finally {
+      _sharedRefreshPromise = null;
+    }
+  })();
+
+  return _sharedRefreshPromise;
+}
+
+/**
+ * Standard fetch wrapper that handles JSON errors, auth tokens, and single-flight 401 refresh + retry once.
+ */
+async function request(endpoint, options = {}, _retried = false) {
   const url = `${BASE_URL}${endpoint}`;
   const headers = { ...options.headers };
 
@@ -12,13 +63,26 @@ async function request(endpoint, options = {}) {
     headers["Authorization"] = `Bearer ${authToken}`;
   }
 
+  let body = options.body;
   // Auto-detect JSON body
-  if (options.body && !(options.body instanceof Blob || options.body instanceof ArrayBuffer || options.body instanceof FormData)) {
+  if (body && !(body instanceof Blob || body instanceof ArrayBuffer || body instanceof FormData) && typeof body !== "string") {
     headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(options.body);
+    body = JSON.stringify(body);
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { ...options, body, headers });
+
+  if (res.status === 401) {
+    if (!_retried && authToken) {
+      const refreshedToken = await refreshAccessTokenSingleFlight();
+      if (refreshedToken) {
+        return request(endpoint, { ...options, headers, body, token: refreshedToken }, true);
+      }
+    }
+    notifySessionExpired();
+    const errorData = await res.json().catch(() => ({ detail: "Session expired. Please sign in again." }));
+    throw new Error(errorData.detail || "Session expired. Please sign in again.");
+  }
 
   if (res.status === 429) {
     const retryAfter = res.headers.get("Retry-After") || "a few moments";
@@ -62,12 +126,78 @@ export async function getMe(token) {
   });
 }
 
-export async function updateProfile(name, token) {
+export async function updateProfile(nameOrPayload, token) {
+  const body =
+    typeof nameOrPayload === "string"
+      ? { name: nameOrPayload, full_name: nameOrPayload }
+      : { ...nameOrPayload };
   return request("/api/auth/me", {
     method: "PATCH",
-    body: { name },
+    body,
     token,
   });
+}
+
+export async function uploadAvatar(file, token, _retried = false) {
+  const formData = new FormData();
+  formData.append("file", file);
+  const authToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("codesage_token") : "") || "";
+
+  const res = await fetch(`${BASE_URL}/api/auth/me/avatar`, {
+    method: "POST",
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+    body: formData,
+  });
+
+  if (res.status === 401) {
+    if (!_retried && authToken) {
+      const refreshedToken = await refreshAccessTokenSingleFlight();
+      if (refreshedToken) {
+        return uploadAvatar(file, refreshedToken, true);
+      }
+    }
+    notifySessionExpired();
+    throw new Error("Session expired. Please sign in again.");
+  }
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to upload profile photo.");
+  }
+
+  return await res.json();
+}
+
+export async function deleteAvatar(token) {
+  return request("/api/auth/me/avatar", {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function fetchAuthorizedBlobUrl(apiPath, token, _retried = false) {
+  const authToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("codesage_token") : "") || "";
+  if (!authToken || !apiPath) return null;
+
+  const url = apiPath.startsWith("http") ? apiPath : `${BASE_URL}${apiPath}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+
+  if (res.status === 401) {
+    if (!_retried) {
+      const refreshedToken = await refreshAccessTokenSingleFlight();
+      if (refreshedToken) {
+        return fetchAuthorizedBlobUrl(apiPath, refreshedToken, true);
+      }
+    }
+    notifySessionExpired();
+    return null;
+  }
+
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 export async function changePassword(currentPassword, newPassword, token) {
@@ -120,7 +250,7 @@ export async function retryReview(reviewId, token) {
   });
 }
 
-export async function downloadCorrectedZip(reviewId, token) {
+export async function downloadCorrectedZip(reviewId, token, _retried = false) {
   const authToken = token || (typeof localStorage !== "undefined" ? localStorage.getItem("codesage_token") : "") || "";
   const url = `${BASE_URL}/api/reviews/${reviewId}/export-zip`;
   const res = await fetch(url, {
@@ -128,6 +258,16 @@ export async function downloadCorrectedZip(reviewId, token) {
       Authorization: `Bearer ${authToken}`,
     },
   });
+  if (res.status === 401) {
+    if (!_retried && authToken) {
+      const refreshedToken = await refreshAccessTokenSingleFlight();
+      if (refreshedToken) {
+        return downloadCorrectedZip(reviewId, refreshedToken, true);
+      }
+    }
+    notifySessionExpired();
+    throw new Error("Session expired. Please sign in again.");
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "Failed to download corrected project ZIP");
@@ -260,6 +400,11 @@ export async function uploadFileChunked(file, tokenOrProgress, maybeProgress) {
   const chunkSize = initRes.chunk_size || CHUNK_SIZE;
   const totalChunks = Math.ceil(file.size / chunkSize);
 
+  // Sync token in case init refreshed an expired token
+  if (typeof localStorage !== "undefined") {
+    token = localStorage.getItem("codesage_token") || token;
+  }
+
   // 3. Upload chunks sequentially with retry logic
   let bytesUploaded = 0;
 
@@ -269,6 +414,7 @@ export async function uploadFileChunked(file, tokenOrProgress, maybeProgress) {
     const chunkBlob = file.slice(start, end);
 
     let attempts = 0;
+    let authRefreshedForChunk = false;
     let uploaded = false;
     let lastError = null;
 
@@ -284,6 +430,22 @@ export async function uploadFileChunked(file, tokenOrProgress, maybeProgress) {
           },
           body: chunkBlob,
         });
+
+        if (chunkRes.status === 401) {
+          if (!authRefreshedForChunk) {
+            authRefreshedForChunk = true;
+            const refreshedToken = await refreshAccessTokenSingleFlight();
+            if (refreshedToken) {
+              token = refreshedToken;
+              attempts--;
+              continue;
+            }
+          }
+          notifySessionExpired();
+          const authErr = new Error("Session expired. Please sign in again.");
+          authErr.isAuthError = true;
+          throw authErr;
+        }
 
         if (!chunkRes.ok) {
           const errJson = await chunkRes.json().catch(() => ({}));
@@ -301,6 +463,9 @@ export async function uploadFileChunked(file, tokenOrProgress, maybeProgress) {
         });
         uploaded = true;
       } catch (err) {
+        if (err?.isAuthError) {
+          throw err;
+        }
         lastError = err;
         if (attempts < 3) {
           // Exponential backoff retry
@@ -315,6 +480,9 @@ export async function uploadFileChunked(file, tokenOrProgress, maybeProgress) {
   }
 
   // 4. Complete upload and assemble
+  if (typeof localStorage !== "undefined") {
+    token = localStorage.getItem("codesage_token") || token;
+  }
   notify({ stage: "verifying", percent: 100, text: "Verifying checksum and assembling..." });
   const completeRes = await request(`/api/uploads/${uploadId}/complete`, {
     method: "POST",

@@ -1,181 +1,284 @@
 /**
- * CodeSage AI - Supabase Authentication Client
- * Provides zero-dependency, production-ready Supabase Auth for web apps.
- * Works immediately in Vite and production builds without external bundles.
+ * CodeSage AI - Official @supabase/supabase-js Auth Integration
+ * Passwordless OTP authentication (Email OTP & Mobile SMS OTP) + single-flight token refresh.
  */
+import { createClient } from "@supabase/supabase-js";
 
-const RAW_URL = import.meta.env.VITE_SUPABASE_URL || "";
-export const SUPABASE_URL = RAW_URL.trim().replace(/\/+$/, "");
-export const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || "").trim();
-
+const env = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
+export const SUPABASE_URL = (env.VITE_SUPABASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "")
+  .replace(/\/(rest|auth)\/v1$/i, "");
+export const SUPABASE_ANON_KEY = (env.VITE_SUPABASE_ANON_KEY || "").trim();
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
-function getHeaders(token = null) {
-  const headers = {
-    "apikey": SUPABASE_ANON_KEY,
-    "Content-Type": "application/json",
+export const supabase = isSupabaseConfigured
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        storageKey: "codesage_supabase_auth",
+      },
+    })
+  : null;
+
+const NOT_CONFIGURED_MSG =
+  "Supabase authentication is not configured yet. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.";
+
+/**
+ * Maps raw Supabase Auth errors into clear user-facing messages.
+ */
+export function mapSupabaseOtpError(err, mode = "email") {
+  const raw = err?.message || err?.error_description || String(err || "Authentication failed");
+  const lower = raw.toLowerCase();
+
+  if (lower.includes("already been registered") || lower.includes("already registered") || lower.includes("email_exists") || lower.includes("phone_exists") || lower.includes("already exists")) {
+    return mode === "phone"
+      ? "This mobile number is already linked to another account."
+      : "This email address is already linked to another account.";
+  }
+  if (lower.includes("rate limit") || lower.includes("over_email_send_rate_limit") || lower.includes("over_sms_send_rate_limit") || err?.status === 429) {
+    return "Too many OTP requests. Please wait a minute before trying again.";
+  }
+  if (lower.includes("signups not allowed for otp") || lower.includes("user not found")) {
+    return "No account found for this " + (mode === "phone" ? "mobile number" : "email") + ". Please register first.";
+  }
+  if (lower.includes("expired") || lower.includes("otp_expired")) {
+    return "Your verification code has expired. Please request a new OTP.";
+  }
+  if (lower.includes("invalid") && (lower.includes("otp") || lower.includes("token"))) {
+    return "Invalid 6-digit verification code. Please double-check and try again.";
+  }
+  if (mode === "phone" && (lower.includes("sms") || lower.includes("phone provider") || lower.includes("twilio") || lower.includes("unsupported phone"))) {
+    return `SMS OTP delivery failed: ${raw}. Verify that Supabase Phone Auth and an SMS provider are configured.`;
+  }
+  return raw;
+}
+
+/**
+ * Sends a numeric Email OTP via Supabase signInWithOtp().
+ */
+export async function sendEmailOtp(email, { shouldCreateUser = true, fullName = "" } = {}) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanName = String(fullName || "").trim();
+
+  const payload = {
+    email: cleanEmail,
+    options: {
+      shouldCreateUser,
+      ...(cleanName ? { data: { full_name: cleanName, name: cleanName } } : {}),
+    },
   };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
-}
 
-/**
- * Register a new user with email, password, and metadata via Supabase
- */
-export async function supabaseSignUp(email, password, name) {
-  if (!isSupabaseConfigured) {
-    throw new Error("Supabase is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.");
-  }
-
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
-    method: "POST",
-    headers: getHeaders(),
-    body: JSON.stringify({
-      email: email.trim().toLowerCase(),
-      password,
-      data: {
-        name: name.trim(),
-        full_name: name.trim()
-      }
-    })
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.msg || data.error_description || data.message || `Sign up failed (${res.status})`);
-  }
-
-  return data;
-}
-
-/**
- * Sign in with email and password via Supabase
- */
-export async function supabaseSignIn(email, password) {
-  if (!isSupabaseConfigured) {
-    throw new Error("Supabase is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.");
-  }
-
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-    method: "POST",
-    headers: getHeaders(),
-    body: JSON.stringify({
-      email: email.trim().toLowerCase(),
-      password
-    })
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error_description || data.msg || data.message || "Invalid email or password");
-  }
-
-  return data;
-}
-
-/**
- * Sign out current session
- */
-export async function supabaseSignOut(token) {
-  if (!isSupabaseConfigured || !token) return;
-
-  try {
-    await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
-      method: "POST",
-      headers: getHeaders(token)
-    });
-  } catch (err) {
-    console.warn("Supabase sign out error:", err);
-  }
-}
-
-/**
- * Refresh an expired Supabase session using the stored refresh token
- */
-export async function supabaseRefreshSession(refreshToken) {
-  if (!isSupabaseConfigured || !refreshToken) return null;
-
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-    method: "POST",
-    headers: getHeaders(),
-    body: JSON.stringify({ refresh_token: refreshToken })
-  });
-
-  if (!res.ok) return null;
-  return await res.json().catch(() => null);
-}
-
-/**
- * Update authenticated user's password via Supabase
- */
-export async function supabaseUpdatePassword(token, newPassword) {
-  if (!isSupabaseConfigured || !token) {
-    throw new Error("Active Supabase session required.");
-  }
-
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-    method: "PUT",
-    headers: getHeaders(token),
-    body: JSON.stringify({ password: newPassword })
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.msg || data.error_description || data.message || "Failed to update password");
-  }
-  return data;
-}
-
-/**
- * Fetch authenticated user details from Supabase
- */
-export async function supabaseGetUser(token) {
-  if (!isSupabaseConfigured || !token) return null;
-
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-    method: "GET",
-    headers: getHeaders(token)
-  });
-
-  if (!res.ok) return null;
-  return await res.json().catch(() => null);
-}
-
-/**
- * Trigger OAuth login (e.g. 'github' or 'google')
- */
-export function redirectToOAuth(provider) {
-  if (!isSupabaseConfigured) {
-    throw new Error("Supabase is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.");
-  }
-
-  const redirectTo = `${window.location.origin}/app`;
-  const url = `${SUPABASE_URL}/auth/v1/authorize?provider=${encodeURIComponent(provider)}&redirect_to=${encodeURIComponent(redirectTo)}`;
-  window.location.href = url;
-}
-
-/**
- * Parse OAuth redirect hash parameters (e.g. #access_token=...&refresh_token=... or #error=...)
- */
-export function parseOAuthHash(hash) {
-  if (!hash || !hash.startsWith("#")) return null;
-  const params = new URLSearchParams(hash.slice(1));
-  const error = params.get("error");
+  const { data, error } = await supabase.auth.signInWithOtp(payload);
   if (error) {
-    return {
-      error,
-      error_description: params.get("error_description") || error,
-    };
+    throw new Error(mapSupabaseOtpError(error, "email"));
   }
-  const access_token = params.get("access_token");
-  if (!access_token) return null;
+  return data;
+}
 
-  return {
-    access_token,
-    refresh_token: params.get("refresh_token"),
-    expires_in: params.get("expires_in"),
-    token_type: params.get("token_type") || "bearer",
+/**
+ * Verifies a 6-digit Email OTP via Supabase verifyOtp().
+ */
+export async function verifyEmailOtp(email, token) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: String(email || "").trim().toLowerCase(),
+    token: String(token || "").trim(),
+    type: "email",
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  if (!data?.session?.access_token) {
+    throw new Error("Verification succeeded but no active session was returned.");
+  }
+  return data;
+}
+
+/**
+ * Sends a Mobile SMS OTP via Supabase Phone Auth signInWithOtp().
+ */
+export async function sendPhoneOtp(phoneE164, { shouldCreateUser = true, fullName = "" } = {}) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const cleanName = String(fullName || "").trim();
+  const payload = {
+    phone: String(phoneE164 || "").trim(),
+    options: {
+      shouldCreateUser,
+      channel: "sms",
+      ...(cleanName ? { data: { full_name: cleanName, name: cleanName } } : {}),
+    },
   };
+
+  const { data, error } = await supabase.auth.signInWithOtp(payload);
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "phone"));
+  }
+  return data;
+}
+
+/**
+ * Verifies a 6-digit SMS OTP via Supabase verifyOtp().
+ */
+export async function verifyPhoneOtp(phoneE164, token) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const { data, error } = await supabase.auth.verifyOtp({
+    phone: String(phoneE164 || "").trim(),
+    token: String(token || "").trim(),
+    type: "sms",
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "phone"));
+  }
+  if (!data?.session?.access_token) {
+    throw new Error("Verification succeeded but no active session was returned.");
+  }
+  return data;
+}
+
+/**
+ * Single-flight session refresh to prevent duplicate concurrent refresh requests.
+ */
+let _refreshInFlight = null;
+
+export async function refreshSupabaseSessionSingleFlight(client = supabase) {
+  if (!client) return null;
+
+  if (_refreshInFlight) {
+    return _refreshInFlight;
+  }
+
+  _refreshInFlight = (async () => {
+    try {
+      const { data, error } = await client.auth.refreshSession();
+      if (error || !data?.session?.access_token) {
+        return null;
+      }
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("codesage_token", data.session.access_token);
+      }
+      return data.session;
+    } catch {
+      return null;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+
+  return _refreshInFlight;
+}
+
+/**
+ * Updates user metadata (e.g. full_name, avatar_url) on the Supabase user record.
+ */
+export async function updateSupabaseUserMetadata({ full_name, avatar_url, contact_phone } = {}) {
+  if (!supabase) return null;
+  const data = {};
+  if (full_name !== undefined) {
+    data.full_name = full_name;
+    data.name = full_name;
+  }
+  if (avatar_url !== undefined) {
+    data.avatar_url = avatar_url;
+  }
+  if (contact_phone !== undefined) {
+    data.contact_phone = contact_phone;
+  }
+  const res = await supabase.auth.updateUser({ data });
+  if (res.error) {
+    throw new Error(res.error.message || "Failed to update Supabase user metadata");
+  }
+  return res.data?.user || null;
+}
+
+/**
+ * Initiates a verified email update in Supabase (sends OTP to the new email).
+ */
+export async function requestEmailChangeOtp(newEmail) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+  const cleanEmail = String(newEmail || "").trim().toLowerCase();
+  const { data, error } = await supabase.auth.updateUser({ email: cleanEmail });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  return data;
+}
+
+/**
+ * Confirms an email update with the 6-digit OTP sent to the new address.
+ */
+export async function verifyEmailChangeOtp(newEmail, token) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+  const cleanEmail = String(newEmail || "").trim().toLowerCase();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: cleanEmail,
+    token: String(token || "").trim(),
+    type: "email_change",
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  const refreshed = await refreshSupabaseSessionSingleFlight();
+  return {
+    ...data,
+    session: refreshed || data?.session || null,
+    user: refreshed?.user || data?.user || null,
+  };
+}
+
+/**
+ * Initiates a verified mobile number update in Supabase (sends SMS OTP to new phone).
+ */
+export async function requestPhoneChangeOtp(newPhoneE164) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+  const cleanPhone = String(newPhoneE164 || "").trim();
+  const { data, error } = await supabase.auth.updateUser({ phone: cleanPhone });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "phone"));
+  }
+  return data;
+}
+
+/**
+ * Confirms a mobile number update with the 6-digit SMS OTP sent to the new phone.
+ */
+export async function verifyPhoneChangeOtp(newPhoneE164, token) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+  const cleanPhone = String(newPhoneE164 || "").trim();
+  const { data, error } = await supabase.auth.verifyOtp({
+    phone: cleanPhone,
+    token: String(token || "").trim(),
+    type: "phone_change",
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "phone"));
+  }
+  const refreshed = await refreshSupabaseSessionSingleFlight();
+  return {
+    ...data,
+    session: refreshed || data?.session || null,
+    user: refreshed?.user || data?.user || null,
+  };
+}
+
+/**
+ * Signs out the active Supabase session cleanly.
+ */
+export async function supabaseSignOut() {
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem("codesage_token");
+  }
+  if (!supabase) return;
+  try {
+    await supabase.auth.signOut();
+  } catch (err) {
+    console.warn("Supabase signOut warning:", err);
+  }
 }

@@ -85,10 +85,17 @@ def complete_upload(db: Session, user_id: str, upload_id: str) -> Tuple[FileReco
         )
 
     if upload.status == "completed":
-        file_rec = db.query(FileRecord).filter(FileRecord.upload_id == upload.id).first()
+        file_rec = db.query(FileRecord).filter(
+            FileRecord.upload_id == upload.id,
+            FileRecord.user_id == user_id
+        ).first()
         if file_rec:
             # Check if there are project child files
-            child_files = db.query(FileRecord).filter(FileRecord.upload_id == upload.id, FileRecord.id != file_rec.id).all()
+            child_files = db.query(FileRecord).filter(
+                FileRecord.upload_id == upload.id,
+                FileRecord.user_id == user_id,
+                FileRecord.id != file_rec.id
+            ).all()
             if child_files:
                 return file_rec, child_files, {"is_project": True, "total_files": len(child_files)}
             return file_rec, [file_rec], {"is_project": False, "total_files": 1}

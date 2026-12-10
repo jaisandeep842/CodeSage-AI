@@ -1,175 +1,256 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
-import { getMe, login as apiLogin, register as apiRegister } from "../lib/api";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { getMe } from "../lib/api";
 import {
+  supabase,
   isSupabaseConfigured,
-  supabaseSignIn,
-  supabaseSignUp,
+  sendEmailOtp,
+  verifyEmailOtp,
+  requestEmailChangeOtp,
+  verifyEmailChangeOtp,
+  refreshSupabaseSessionSingleFlight,
   supabaseSignOut,
-  supabaseGetUser,
-  supabaseRefreshSession,
-  redirectToOAuth,
-  parseOAuthHash
 } from "../lib/supabase";
 
 const AuthContext = createContext();
 
+function buildFallbackUserFromSupabase(sbUser) {
+  if (!sbUser) return null;
+  const meta = sbUser.user_metadata || {};
+  const displayName =
+    meta.full_name ||
+    meta.name ||
+    (sbUser.email ? sbUser.email.split("@")[0] : sbUser.phone) ||
+    "CodeSage User";
+  return {
+    id: sbUser.id,
+    name: displayName,
+    full_name: displayName,
+    email: sbUser.email || null,
+    phone: sbUser.phone || null,
+    avatar_url: meta.avatar_url || null,
+    email_verified: Boolean(sbUser.email_confirmed_at || meta.email_verified),
+    phone_verified: Boolean(sbUser.phone_confirmed_at || meta.phone_verified),
+  };
+}
+
+export function isSessionExpiringSoon(session, bufferSeconds = 30) {
+  if (!session?.expires_at) return false;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  return session.expires_at <= nowSeconds + bufferSeconds;
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem("codesage_token"));
-  const [authError, setAuthError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  const persistSession = (accessToken, refreshToken = null) => {
-    localStorage.setItem("codesage_token", accessToken);
-    if (refreshToken) {
-      localStorage.setItem("codesage_refresh_token", refreshToken);
-    }
-    setToken(accessToken);
-  };
+  const mountedRef = useRef(true);
+  const userRef = useRef(null);
+  const activeSyncRef = useRef({ token: null, promise: null });
+  const lastSyncedTokenRef = useRef(null);
 
-  // Check for OAuth redirect hash or load existing token
   useEffect(() => {
-    async function initAuth() {
-      let activeToken = token;
+    userRef.current = user;
+  }, [user]);
 
-      // Handle OAuth redirect callback (e.g. #access_token=... from GitHub/Google)
-      if (window.location.hash) {
-        const oauthData = parseOAuthHash(window.location.hash);
-        if (oauthData?.error) {
-          setAuthError(oauthData.error_description || oauthData.error);
-          window.history.replaceState(null, "", window.location.pathname + window.location.search);
-        } else if (oauthData?.access_token) {
-          activeToken = oauthData.access_token;
-          persistSession(activeToken, oauthData.refresh_token);
-          window.history.replaceState(null, "", window.location.pathname + window.location.search);
-        }
-      }
-
-      if (activeToken) {
-        try {
-          const userData = await getMe(activeToken);
-          setUser(userData);
-        } catch (err) {
-          console.warn("Backend user load note:", err.message);
-          if (isSupabaseConfigured) {
-            let validToken = activeToken;
-            let sbUser = await supabaseGetUser(validToken);
-
-            // Try refreshing an expired Supabase access token
-            if (!sbUser) {
-              const refreshToken = localStorage.getItem("codesage_refresh_token");
-              if (refreshToken) {
-                const refreshed = await supabaseRefreshSession(refreshToken);
-                if (refreshed?.access_token) {
-                  validToken = refreshed.access_token;
-                  persistSession(validToken, refreshed.refresh_token || refreshToken);
-                  sbUser = refreshed.user || (await supabaseGetUser(validToken));
-                }
-              }
-            }
-
-            if (sbUser) {
-              try {
-                const backendUser = await getMe(validToken);
-                setUser(backendUser);
-              } catch {
-                setUser({
-                  id: sbUser.id,
-                  email: sbUser.email,
-                  name: sbUser.user_metadata?.name || sbUser.user_metadata?.full_name || sbUser.email?.split("@")[0] || "CodeSage User"
-                });
-              }
-            } else {
-              logout();
-            }
-          } else {
-            logout();
-          }
-        }
-      } else {
-        setUser(null);
-      }
-      setLoading(false);
-    }
-
-    initAuth();
-  }, [token]);
-
-  const login = async (email, password) => {
-    setAuthError("");
-    if (isSupabaseConfigured) {
-      const sbData = await supabaseSignIn(email, password);
-      const accessToken = sbData.access_token;
-      persistSession(accessToken, sbData.refresh_token);
-
-      try {
-        const userData = await getMe(accessToken);
-        setUser(userData);
-        return userData;
-      } catch {
-        const fallbackUser = {
-          id: sbData.user?.id,
-          email: sbData.user?.email,
-          name: sbData.user?.user_metadata?.name || sbData.user?.email?.split("@")[0] || "CodeSage User"
-        };
-        setUser(fallbackUser);
-        return fallbackUser;
-      }
-    } else {
-      const data = await apiLogin(email, password);
-      persistSession(data.access_token);
-      setUser(data.user);
-      return data.user;
-    }
-  };
-
-  const register = async (name, email, password) => {
-    setAuthError("");
-    if (isSupabaseConfigured) {
-      const sbData = await supabaseSignUp(email, password, name);
-      if (sbData.session?.access_token) {
-        const accessToken = sbData.session.access_token;
-        persistSession(accessToken, sbData.session.refresh_token);
-
-        try {
-          const userData = await getMe(accessToken);
-          setUser(userData);
-          return userData;
-        } catch {
-          const fallbackUser = {
-            id: sbData.user?.id,
-            email: sbData.user?.email,
-            name: name
-          };
-          setUser(fallbackUser);
-          return fallbackUser;
-        }
-      } else {
-        return {
-          needsConfirmation: true,
-          email: sbData.user?.email || email
-        };
-      }
-    } else {
-      const data = await apiRegister(name, email, password);
-      persistSession(data.access_token);
-      setUser(data.user);
-      return data.user;
-    }
-  };
-
-  const loginWithOAuth = (provider) => {
-    redirectToOAuth(provider);
-  };
-
-  const logout = () => {
-    if (isSupabaseConfigured && token) {
-      supabaseSignOut(token);
-    }
+  const clearSessionState = useCallback(() => {
     localStorage.removeItem("codesage_token");
-    localStorage.removeItem("codesage_refresh_token");
-    setToken(null);
-    setUser(null);
+    lastSyncedTokenRef.current = null;
+    userRef.current = null;
+    activeSyncRef.current = { token: null, promise: null };
+    if (mountedRef.current) {
+      setToken(null);
+      setUser(null);
+    }
+  }, []);
+
+  const syncBackendProfile = useCallback(async (accessToken, sbUser = null, { force = false } = {}) => {
+    if (!accessToken) {
+      clearSessionState();
+      return null;
+    }
+
+    localStorage.setItem("codesage_token", accessToken);
+    if (mountedRef.current) {
+      setToken((prev) => (prev === accessToken ? prev : accessToken));
+    }
+
+    // Deduplicate concurrent or duplicate profile fetches for the same token
+    if (!force && activeSyncRef.current.token === accessToken && activeSyncRef.current.promise) {
+      return activeSyncRef.current.promise;
+    }
+    if (!force && lastSyncedTokenRef.current === accessToken && userRef.current) {
+      return userRef.current;
+    }
+
+    const syncPromise = (async () => {
+      try {
+        const profile = await getMe(accessToken);
+        lastSyncedTokenRef.current = localStorage.getItem("codesage_token") || accessToken;
+        userRef.current = profile;
+        if (mountedRef.current) {
+          setToken(lastSyncedTokenRef.current);
+          setUser(profile);
+        }
+        return profile;
+      } catch (err) {
+        if (/session expired|could not validate credentials/i.test(err?.message || "")) {
+          clearSessionState();
+          return null;
+        }
+        if (sbUser) {
+          const fallback = buildFallbackUserFromSupabase(sbUser);
+          lastSyncedTokenRef.current = accessToken;
+          userRef.current = fallback;
+          if (mountedRef.current) {
+            setUser(fallback);
+          }
+          return fallback;
+        }
+        clearSessionState();
+        return null;
+      } finally {
+        if (activeSyncRef.current.token === accessToken) {
+          activeSyncRef.current = { token: null, promise: null };
+        }
+      }
+    })();
+
+    activeSyncRef.current = { token: accessToken, promise: syncPromise };
+    return syncPromise;
+  }, [clearSessionState]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let bootCompleted = false;
+
+    async function bootstrapAuth() {
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          let session = data?.session || null;
+
+          // Proactively refresh if restored session is expired or about to expire
+          if (session && isSessionExpiringSoon(session, 30)) {
+            const refreshed = await refreshSupabaseSessionSingleFlight();
+            session = refreshed || null;
+          }
+
+          if (!mountedRef.current) return;
+
+          if (session?.access_token) {
+            await syncBackendProfile(session.access_token, session.user);
+          } else {
+            clearSessionState();
+          }
+        } catch {
+          if (mountedRef.current) clearSessionState();
+        } finally {
+          bootCompleted = true;
+          if (mountedRef.current) setLoading(false);
+        }
+      } else {
+        const savedToken = localStorage.getItem("codesage_token");
+        if (savedToken) {
+          await syncBackendProfile(savedToken, null);
+        } else if (mountedRef.current) {
+          setUser(null);
+        }
+        bootCompleted = true;
+        if (mountedRef.current) setLoading(false);
+      }
+    }
+
+    bootstrapAuth();
+
+    let subscription = null;
+    if (isSupabaseConfigured && supabase) {
+      const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
+        if (!mountedRef.current) return;
+
+        if (event === "SIGNED_OUT" || !session?.access_token) {
+          clearSessionState();
+          if (mountedRef.current) setLoading(false);
+          return;
+        }
+
+        if (event === "TOKEN_REFRESHED") {
+          localStorage.setItem("codesage_token", session.access_token);
+          lastSyncedTokenRef.current = session.access_token;
+          setToken((prev) => (prev === session.access_token ? prev : session.access_token));
+          return;
+        }
+
+        if (event === "SIGNED_IN" || event === "USER_UPDATED" || (event === "INITIAL_SESSION" && bootCompleted)) {
+          await syncBackendProfile(session.access_token, session.user, {
+            force: event === "USER_UPDATED",
+          });
+          if (mountedRef.current) setLoading(false);
+        }
+      });
+      subscription = data?.subscription || null;
+    }
+
+    const handleSessionExpired = async () => {
+      if (!mountedRef.current) return;
+      await supabaseSignOut();
+      clearSessionState();
+    };
+
+    const handleStorageSync = (e) => {
+      if (e.key === "codesage_token" && !e.newValue) {
+        clearSessionState();
+      } else if (e.key === "codesage_supabase_auth" && !e.newValue) {
+        clearSessionState();
+      }
+    };
+
+    window.addEventListener("codesage:session-expired", handleSessionExpired);
+    window.addEventListener("storage", handleStorageSync);
+
+    return () => {
+      mountedRef.current = false;
+      subscription?.unsubscribe?.();
+      window.removeEventListener("codesage:session-expired", handleSessionExpired);
+      window.removeEventListener("storage", handleStorageSync);
+    };
+  }, [clearSessionState, syncBackendProfile]);
+
+  const requestEmailOtp = async (email, options = {}) => {
+    return await sendEmailOtp(email, options);
+  };
+
+  const completeEmailOtp = async (email, otpCode) => {
+    const data = await verifyEmailOtp(email, otpCode);
+    const accessToken = data.session.access_token;
+    return await syncBackendProfile(accessToken, data.user, { force: true });
+  };
+
+  const requestEmailChange = async (newEmail) => {
+    return await requestEmailChangeOtp(newEmail);
+  };
+
+  const confirmEmailChange = async (newEmail, otpCode) => {
+    const data = await verifyEmailChangeOtp(newEmail, otpCode);
+    const activeToken = data.session?.access_token || localStorage.getItem("codesage_token");
+    if (!activeToken) {
+      throw new Error("Verification completed, but active session could not be refreshed.");
+    }
+    return await syncBackendProfile(activeToken, data.user, { force: true });
+  };
+
+  const refreshProfile = async () => {
+    const activeToken = localStorage.getItem("codesage_token") || token;
+    if (!activeToken) return null;
+    return await syncBackendProfile(activeToken, null, { force: true });
+  };
+
+  const logout = async () => {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("codesage:logout"));
+    }
+    await supabaseSignOut();
+    clearSessionState();
   };
 
   const updateUser = (updatedUser) => {
@@ -182,12 +263,13 @@ export function AuthProvider({ children }) {
         user,
         token,
         loading,
-        authError,
         isAuthenticated: !!user && !!token,
         isSupabase: isSupabaseConfigured,
-        login,
-        register,
-        loginWithOAuth,
+        requestEmailOtp,
+        completeEmailOtp,
+        requestEmailChange,
+        confirmEmailChange,
+        refreshProfile,
         logout,
         updateUser,
         setUser,
@@ -205,6 +287,3 @@ export function useAuth() {
   }
   return context;
 }
-
-
-

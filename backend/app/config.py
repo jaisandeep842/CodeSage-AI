@@ -1,5 +1,5 @@
 import os
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, computed_field
 
@@ -52,6 +52,35 @@ class Settings(BaseSettings):
         if not self.FRONTEND_ORIGIN:
             return ["http://localhost:5173"]
         return [origin.strip() for origin in self.FRONTEND_ORIGIN.split(",") if origin.strip()]
+
+    def get_safe_diagnostics(self) -> Dict[str, Any]:
+        """
+        Returns non-secret configuration readiness flags for verification/startup checks.
+        Never includes secret keys, tokens, or DB passwords.
+        """
+        supabase_url = (self.SUPABASE_URL or "").strip()
+        jwt_secret_set = bool((self.SUPABASE_JWT_SECRET or "").strip())
+        db_url = (self.DATABASE_URL or "").strip()
+        is_postgres = db_url.startswith(("postgres://", "postgresql://"))
+
+        missing = []
+        if not supabase_url:
+            missing.append("SUPABASE_URL")
+        if not (self.GROQ_API_KEY or "").strip():
+            missing.append("GROQ_API_KEY")
+        if not is_postgres:
+            missing.append("DATABASE_URL (PostgreSQL recommended for production)")
+
+        return {
+            "supabase_auth_enabled": bool(supabase_url or jwt_secret_set),
+            "supabase_url_configured": bool(supabase_url),
+            "jwks_verification_ready": bool(supabase_url),
+            "hs256_secret_configured": jwt_secret_set,
+            "database_dialect": "postgresql" if is_postgres else "sqlite",
+            "groq_api_key_configured": bool((self.GROQ_API_KEY or "").strip()),
+            "cors_origins_count": len(self.cors_origins),
+            "missing_for_production": missing,
+        }
 
 
 settings = Settings()

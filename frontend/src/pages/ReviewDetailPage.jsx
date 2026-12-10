@@ -100,15 +100,25 @@ export default function ReviewDetailPage() {
   useEffect(() => {
     fetchReviewStatus(true);
 
+    const stopPolling = () => {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+
     // Start 2-second polling for active reviews
     pollTimerRef.current = setInterval(() => {
       fetchReviewStatus(false);
     }, 2000);
 
+    window.addEventListener('codesage:logout', stopPolling);
+    window.addEventListener('codesage:session-expired', stopPolling);
+
     return () => {
-      if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
-      }
+      stopPolling();
+      window.removeEventListener('codesage:logout', stopPolling);
+      window.removeEventListener('codesage:session-expired', stopPolling);
     };
   }, [id]);
 

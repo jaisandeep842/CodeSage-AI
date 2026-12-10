@@ -5,6 +5,7 @@ from sqlalchemy import (
     String,
     BigInteger,
     Integer,
+    Boolean,
     Text,
     DateTime,
     ForeignKey,
@@ -28,9 +29,15 @@ class User(Base):
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     name = Column(String(255), nullable=False)
-    email = Column(String(255), unique=True, index=True, nullable=False)
+    full_name = Column(String(255), nullable=True)
+    email = Column(String(255), unique=True, index=True, nullable=True)
+    phone = Column(String(32), unique=True, index=True, nullable=True)
+    avatar_url = Column(Text, nullable=True)
+    email_verified = Column(Boolean, default=False, nullable=False)
+    phone_verified = Column(Boolean, default=False, nullable=False)
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
     uploads = relationship("Upload", back_populates="user", cascade="all, delete-orphan")
     files = relationship("FileRecord", back_populates="user", cascade="all, delete-orphan")

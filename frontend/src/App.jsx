@@ -50,10 +50,18 @@ export default function App() {
               }
             />
             <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <SettingsPage initialSection="profile" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/settings"
               element={
                 <ProtectedRoute>
-                  <SettingsPage />
+                  <SettingsPage initialSection="settings" />
                 </ProtectedRoute>
               }
             />
