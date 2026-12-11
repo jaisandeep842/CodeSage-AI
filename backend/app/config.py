@@ -61,7 +61,7 @@ class Settings(BaseSettings):
         supabase_url = (self.SUPABASE_URL or "").strip()
         jwt_secret_set = bool((self.SUPABASE_JWT_SECRET or "").strip())
         db_url = (self.DATABASE_URL or "").strip()
-        is_postgres = db_url.startswith(("postgres://", "postgresql://"))
+        is_postgres = db_url.startswith(("postgres://", "postgresql://", "postgresql+"))
 
         missing = []
         if not supabase_url:

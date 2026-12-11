@@ -1,11 +1,24 @@
+import importlib.util
 import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import settings
 
-db_url = settings.DATABASE_URL
-if db_url.startswith("postgres://"):
-    db_url = db_url.replace("postgres://", "postgresql://", 1)
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize PostgreSQL URLs to explicitly use the installed psycopg2 driver."""
+    url = (raw_url or "").strip()
+    if len(url) >= 2 and url[0] == url[-1] and url[0] in ('"', "'"):
+        url = url[1:-1].strip()
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg2://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    if url.startswith("postgresql+psycopg://") and importlib.util.find_spec("psycopg") is None:
+        return url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
+    return url
+
+
+db_url = normalize_database_url(settings.DATABASE_URL)
 
 connect_args = {}
 engine_kwargs = {}
