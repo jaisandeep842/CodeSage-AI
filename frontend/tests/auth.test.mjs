@@ -24,6 +24,11 @@ import {
   requestPhoneChangeOtp,
   verifyPhoneChangeOtp,
   isSupabaseConfigured,
+  signUpWithPassword,
+  signInWithPassword,
+  requestPasswordReset,
+  verifyRecoveryOtp,
+  updatePassword,
 } from "../src/lib/supabase.js";
 
 import { generateReviewPdf } from "../src/lib/pdf.js";
@@ -330,19 +335,25 @@ test("App routes protect /app, /reviews, /reviews/:id, /profile, /settings via P
   assert.ok(protectedSrc.includes('Navigate to="/login"'));
 });
 
-test("LoginPage and RegisterPage enforce Email OTP only without password, OAuth, or SMS signup", () => {
+test("LoginPage and RegisterPage support password-based auth with Email OTP fallback", () => {
   const loginSrc = fs.readFileSync(path.resolve("src/pages/LoginPage.jsx"), "utf8");
   const registerSrc = fs.readFileSync(path.resolve("src/pages/RegisterPage.jsx"), "utf8");
 
-  for (const [label, src] of [["LoginPage", loginSrc], ["RegisterPage", registerSrc]]) {
-    assert.equal(/type=["']password["']/.test(src), false, `${label} must not render password inputs`);
-    assert.equal(/GitHub|Google/i.test(src), false, `${label} must not render OAuth buttons`);
-    assert.equal(/requestPhoneOtp|completePhoneOtp|Mobile OTP/i.test(src), false, `${label} must not render Mobile SMS OTP login/registration`);
-    assert.ok(src.includes("OtpVerificationStep"), `${label} must use OtpVerificationStep`);
-    assert.ok(src.includes("requestEmailOtp") && src.includes("completeEmailOtp"), `${label} must support Email OTP`);
-  }
-  assert.ok(loginSrc.includes("shouldCreateUser: false"));
-  assert.ok(registerSrc.includes("shouldCreateUser: true"));
+  // RegisterPage: password + confirm password fields, then OTP verification
+  assert.ok(/type=["']password["']/.test(registerSrc), "RegisterPage must render password input");
+  assert.ok(registerSrc.includes("confirmPassword") || registerSrc.includes("confirm_password") || registerSrc.includes("confirm password"), "RegisterPage must render confirm password input");
+  assert.equal(/GitHub|Google/i.test(registerSrc), false, "RegisterPage must not render OAuth buttons");
+  assert.equal(/requestPhoneOtp|completePhoneOtp|Mobile OTP/i.test(registerSrc), false, "RegisterPage must not render Mobile SMS OTP signup");
+  assert.ok(registerSrc.includes("OtpVerificationStep"), "RegisterPage must use OtpVerificationStep for OTP verification");
+  assert.ok(registerSrc.includes("signUpWithPassword") || registerSrc.includes("requestEmailOtp"), "RegisterPage must support email/password signup with OTP verification");
+
+  // LoginPage: password login for verified users, OTP fallback
+  assert.ok(/type=["']password["']/.test(loginSrc), "LoginPage must render password input");
+  assert.equal(/GitHub|Google/i.test(loginSrc), false, "LoginPage must not render OAuth buttons");
+  assert.equal(/requestPhoneOtp|completePhoneOtp|Mobile OTP/i.test(loginSrc), false, "LoginPage must not render Mobile SMS OTP login");
+  assert.ok(loginSrc.includes("OtpVerificationStep"), "LoginPage must use OtpVerificationStep for OTP fallback");
+  assert.ok(loginSrc.includes("signInWithPassword") || loginSrc.includes("requestEmailOtp"), "LoginPage must support password login with OTP fallback");
+  assert.ok(loginSrc.includes("Forgot Password") || loginSrc.includes("forgot password") || loginSrc.includes("reset-password"), "LoginPage must have password reset link");
 });
 
 test("Navbar dropdown and SettingsPage implement avatar, profile-only mobile storage, and verified email updates", () => {
@@ -380,6 +391,12 @@ test("OTP helpers fail explicitly without simulating delivery when Supabase is u
   await assert.rejects(() => verifyEmailChangeOtp("new@example.com", "123456"), /not configured/i);
   await assert.rejects(() => requestPhoneChangeOtp("+919876543210"), /not configured/i);
   await assert.rejects(() => verifyPhoneChangeOtp("+919876543210", "123456"), /not configured/i);
+  // New password-based auth functions also fail when unconfigured
+  await assert.rejects(() => signUpWithPassword("user@example.com", "password123", "Test User"), /not configured/i);
+  await assert.rejects(() => signInWithPassword("user@example.com", "password123"), /not configured/i);
+  await assert.rejects(() => requestPasswordReset("user@example.com"), /not configured/i);
+  await assert.rejects(() => verifyRecoveryOtp("user@example.com", "123456"), /not configured/i);
+  await assert.rejects(() => updatePassword("newpassword123"), /not configured/i);
   assert.match(mapSupabaseOtpError({ message: "Email address already exists" }, "email"), /already linked/i);
 });
 

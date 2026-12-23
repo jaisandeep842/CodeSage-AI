@@ -282,3 +282,104 @@ export async function supabaseSignOut() {
     console.warn("Supabase signOut warning:", err);
   }
 }
+
+/**
+ * Registers a new user with email and password via Supabase signUp.
+ * Supabase will send a 6-digit OTP to the email for verification.
+ */
+export async function signUpWithPassword(email, password, fullName = "") {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanName = String(fullName || "").trim();
+
+  const payload = {
+    email: cleanEmail,
+    password: String(password || ""),
+    options: {
+      data: {
+        ...(cleanName ? { full_name: cleanName, name: cleanName } : {}),
+      },
+    },
+  };
+
+  const { data, error } = await supabase.auth.signUp(payload);
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  return data;
+}
+
+/**
+ * Signs in an existing verified user with email and password.
+ * Only works for users who have completed email verification.
+ */
+export async function signInWithPassword(email, password) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const cleanEmail = String(email || "").trim().toLowerCase();
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: String(password || ""),
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  if (!data?.session?.access_token) {
+    throw new Error("Sign in succeeded but no active session was returned.");
+  }
+  return data;
+}
+
+/**
+ * Requests a password reset email (sends 6-digit recovery OTP).
+ */
+export async function requestPasswordReset(email) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const cleanEmail = String(email || "").trim().toLowerCase();
+
+  const { data, error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo: `${window.location.origin}/reset-password`,
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  return data;
+}
+
+/**
+ * Verifies a 6-digit recovery OTP for password reset.
+ */
+export async function verifyRecoveryOtp(email, token) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: String(email || "").trim().toLowerCase(),
+    token: String(token || "").trim(),
+    type: "recovery",
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  if (!data?.session?.access_token) {
+    throw new Error("Recovery verification succeeded but no active session was returned.");
+  }
+  return data;
+}
+
+/**
+ * Updates the user's password after recovery OTP verification.
+ */
+export async function updatePassword(newPassword) {
+  if (!supabase) throw new Error(NOT_CONFIGURED_MSG);
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: String(newPassword || ""),
+  });
+  if (error) {
+    throw new Error(mapSupabaseOtpError(error, "email"));
+  }
+  return data;
+}

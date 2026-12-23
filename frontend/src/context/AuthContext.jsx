@@ -9,6 +9,11 @@ import {
   verifyEmailChangeOtp,
   refreshSupabaseSessionSingleFlight,
   supabaseSignOut,
+  signUpWithPassword,
+  signInWithPassword,
+  requestPasswordReset,
+  verifyRecoveryOtp,
+  updatePassword,
 } from "../lib/supabase";
 
 const AuthContext = createContext();
@@ -226,6 +231,36 @@ export function AuthProvider({ children }) {
     return await syncBackendProfile(accessToken, data.user, { force: true });
   };
 
+  // Password-based registration: sign up with password, then OTP verification
+  const signUpWithPasswordAuth = async (email, password, fullName) => {
+    const data = await signUpWithPassword(email, password, fullName);
+    // After signUp, Supabase sends an OTP for email verification
+    // The user needs to verify the OTP before the account is fully verified
+    return data;
+  };
+
+  // Password-based login for verified users
+  const signInWithPasswordAuth = async (email, password) => {
+    const data = await signInWithPassword(email, password);
+    const accessToken = data.session.access_token;
+    return await syncBackendProfile(accessToken, data.user, { force: true });
+  };
+
+  // Password reset flow
+  const requestPasswordResetAuth = async (email) => {
+    return await requestPasswordReset(email);
+  };
+
+  const verifyRecoveryOtpAuth = async (email, otpCode) => {
+    const data = await verifyRecoveryOtp(email, otpCode);
+    const accessToken = data.session.access_token;
+    return await syncBackendProfile(accessToken, data.user, { force: true });
+  };
+
+  const updatePasswordAuth = async (newPassword) => {
+    return await updatePassword(newPassword);
+  };
+
   const requestEmailChange = async (newEmail) => {
     return await requestEmailChangeOtp(newEmail);
   };
@@ -267,6 +302,11 @@ export function AuthProvider({ children }) {
         isSupabase: isSupabaseConfigured,
         requestEmailOtp,
         completeEmailOtp,
+        signUpWithPasswordAuth,
+        signInWithPasswordAuth,
+        requestPasswordResetAuth,
+        verifyRecoveryOtpAuth,
+        updatePasswordAuth,
         requestEmailChange,
         confirmEmailChange,
         refreshProfile,

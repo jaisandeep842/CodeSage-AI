@@ -7,6 +7,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import PlaygroundPage from './pages/PlaygroundPage';
 import ReviewDetailPage from './pages/ReviewDetailPage';
 import HistoryPage from './pages/HistoryPage';
@@ -23,6 +24,7 @@ export default function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Protected authenticated routes */}
             <Route

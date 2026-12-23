@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   User,
   Mail,
+  Lock,
   ArrowRight,
   AlertCircle,
 } from 'lucide-react';
@@ -14,6 +15,8 @@ import { maskEmail } from '../utils/phone';
 export default function RegisterPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [pendingDestination, setPendingDestination] = useState('');
   const [otpStep, setOtpStep] = useState(false);
   const [error, setError] = useState('');
@@ -21,8 +24,9 @@ export default function RegisterPage() {
 
   const {
     isSupabase,
-    requestEmailOtp,
+    signUpWithPasswordAuth,
     completeEmailOtp,
+    requestEmailOtp,
   } = useAuth();
   const navigate = useNavigate();
 
@@ -47,13 +51,24 @@ export default function RegisterPage() {
       return;
     }
 
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError('Passwords do not match. Please try again.');
+      return;
+    }
+
     try {
       setLoading(true);
-      await requestEmailOtp(cleanEmail, { shouldCreateUser: true, fullName: cleanName });
+      // Sign up with email, password, and name. Supabase sends a 6-digit OTP for email verification.
+      await signUpWithPasswordAuth(cleanEmail, password, cleanName);
       setPendingDestination(cleanEmail);
       setOtpStep(true);
     } catch (err) {
-      setError(err.message || 'Failed to send registration email OTP.');
+      setError(err.message || 'Failed to register account.');
     } finally {
       setLoading(false);
     }
@@ -65,8 +80,7 @@ export default function RegisterPage() {
   };
 
   const handleResendOtp = async () => {
-    const cleanName = fullName.trim();
-    await requestEmailOtp(pendingDestination, { shouldCreateUser: true, fullName: cleanName });
+    await requestEmailOtp(pendingDestination, { shouldCreateUser: true, fullName: fullName.trim() });
   };
 
   return (
@@ -80,7 +94,7 @@ export default function RegisterPage() {
           <p className="neu-auth-subtitle">
             {otpStep
               ? 'Enter your 6-digit code to finish setup'
-              : 'Passwordless Email OTP registration for CodeSage AI'}
+              : 'Email, password, and OTP verification for CodeSage AI'}
           </p>
         </div>
 
@@ -139,7 +153,46 @@ export default function RegisterPage() {
                   disabled={loading}
                 />
               </div>
-              <span className="neu-input-hint">No password needed — verify with a 6-digit numeric OTP.</span>
+            </div>
+
+            <div className="neu-form-group">
+              <label className="neu-label" htmlFor="reg-password">Password</label>
+              <div className="neu-input-wrap">
+                <Lock size={18} className="neu-input-icon" />
+                <input
+                  id="reg-password"
+                  type="password"
+                  className="neu-input"
+                  placeholder="At least 8 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  disabled={loading}
+                />
+              </div>
+              <span className="neu-input-hint">Must be at least 8 characters.</span>
+            </div>
+
+            <div className="neu-form-group">
+              <label className="neu-label" htmlFor="reg-confirm-password">Confirm Password</label>
+              <div className="neu-input-wrap">
+                <Lock size={18} className="neu-input-icon" />
+                <input
+                  id="reg-confirm-password"
+                  type="password"
+                  className="neu-input"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  disabled={loading}
+                />
+              </div>
+              <span className="neu-input-hint">Re-enter the same password.</span>
             </div>
 
             <button
