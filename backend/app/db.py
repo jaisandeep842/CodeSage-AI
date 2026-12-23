@@ -1,8 +1,14 @@
 import importlib.util
 import os
+import sys
+from urllib.parse import parse_qs, urlparse
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import settings
+
+_LOCAL_DB_HOSTS = {"", "localhost", "127.0.0.1", "::1"}
+
 
 def normalize_database_url(raw_url: str) -> str:
     """Normalize PostgreSQL URLs to explicitly use the installed psycopg2 driver."""
@@ -18,6 +24,25 @@ def normalize_database_url(raw_url: str) -> str:
     return url
 
 
+def build_postgres_connect_args(url: str) -> dict:
+    """Build safe production defaults (connect timeout and SSL) for PostgreSQL connections."""
+    parsed = urlparse(url)
+    query_params = {k.lower(): v for k, v in parse_qs(parsed.query).items()}
+    args = {}
+    if "connect_timeout" not in query_params:
+        args["connect_timeout"] = 10
+    hostname = (parsed.hostname or "").lower()
+    if hostname not in _LOCAL_DB_HOSTS and "sslmode" not in query_params:
+        args["sslmode"] = "require"
+    return args
+
+
+def is_supabase_direct_ipv6_host(hostname: str) -> bool:
+    """Detect Supabase direct database hosts (db.<ref>.supabase.co) which are IPv6-only."""
+    host = (hostname or "").strip().lower()
+    return host.startswith("db.") and host.endswith(".supabase.co")
+
+
 db_url = normalize_database_url(settings.DATABASE_URL)
 
 connect_args = {}
@@ -26,7 +51,9 @@ engine_kwargs = {}
 if db_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
 else:
+    connect_args = build_postgres_connect_args(db_url)
     engine_kwargs["pool_pre_ping"] = True
+    engine_kwargs["pool_recycle"] = 300
 
 engine = create_engine(
     db_url,
@@ -48,7 +75,20 @@ def get_db():
 
 
 def init_db_schema():
-    Base.metadata.create_all(bind=engine)
+    try:
+        Base.metadata.create_all(bind=engine)
+    except OperationalError as exc:
+        host = engine.url.host or ""
+        if is_supabase_direct_ipv6_host(host) or "network is unreachable" in str(exc).lower():
+            print(
+                "[CodeSage AI] PostgreSQL connection failed (IPv6 / unreachable host). "
+                "Render does not support outbound IPv6 to Supabase Direct hosts (db.<ref>.supabase.co). "
+                "Update DATABASE_URL to the Supabase IPv4 Session/Transaction Pooler URL "
+                "(*.pooler.supabase.com).",
+                file=sys.stderr,
+            )
+        raise
+
     if str(engine.url).startswith("sqlite"):
         import sqlite3
         raw_path = engine.url.database

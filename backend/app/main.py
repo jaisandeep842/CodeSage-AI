@@ -34,7 +34,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Register API routes under /api
+# Register health routes at root (/ and /health) and API routes under /api
+app.include_router(health.router)
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")

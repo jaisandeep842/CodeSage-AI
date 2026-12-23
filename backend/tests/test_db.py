@@ -1,5 +1,9 @@
 from sqlalchemy import create_engine
-from app.db import normalize_database_url
+from app.db import (
+    normalize_database_url,
+    build_postgres_connect_args,
+    is_supabase_direct_ipv6_host,
+)
 from app.config import Settings
 
 
@@ -46,3 +50,37 @@ def test_diagnostics_recognizes_explicit_postgres_driver():
     diag = cfg.get_safe_diagnostics()
     assert diag["database_dialect"] == "postgresql"
     assert diag["missing_for_production"] == []
+
+
+def test_postgres_connect_args_defaults_for_remote_and_local_hosts():
+    remote_args = build_postgres_connect_args(
+        "postgresql+psycopg2://postgres.ref:pw@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    )
+    assert remote_args == {"connect_timeout": 10, "sslmode": "require"}
+
+    explicit_args = build_postgres_connect_args(
+        "postgresql+psycopg2://postgres.ref:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=verify-full&connect_timeout=5"
+    )
+    assert explicit_args == {}
+
+    local_args = build_postgres_connect_args(
+        "postgresql+psycopg2://postgres:pw@localhost:5432/codesage"
+    )
+    assert local_args == {"connect_timeout": 10}
+
+
+def test_supabase_direct_ipv6_host_detection():
+    assert is_supabase_direct_ipv6_host("db.leobxtkywurlncqytrzq.supabase.co") is True
+    assert is_supabase_direct_ipv6_host("aws-0-ap-south-1.pooler.supabase.com") is False
+
+
+def test_cors_origins_strips_whitespace_and_trailing_slashes():
+    cfg = Settings(FRONTEND_ORIGIN=" https://codesage-ai.vercel.app/ , http://localhost:5173/ ")
+    assert cfg.cors_origins == ["https://codesage-ai.vercel.app", "http://localhost:5173"]
+
+
+async def test_health_endpoints_return_ok(client):
+    for path in ("/", "/health", "/api/health"):
+        resp = await client.get(path)
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"

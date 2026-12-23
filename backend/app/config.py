@@ -51,7 +51,11 @@ class Settings(BaseSettings):
     def cors_origins(self) -> List[str]:
         if not self.FRONTEND_ORIGIN:
             return ["http://localhost:5173"]
-        return [origin.strip() for origin in self.FRONTEND_ORIGIN.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.FRONTEND_ORIGIN.split(",")
+            if origin.strip().rstrip("/")
+        ]
 
     def get_safe_diagnostics(self) -> Dict[str, Any]:
         """
