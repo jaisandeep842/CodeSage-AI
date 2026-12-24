@@ -215,8 +215,10 @@ def get_current_user(
     phone = raw_phone.strip() if isinstance(raw_phone, str) and raw_phone.strip() else None
 
     user_metadata = payload.get("user_metadata") if isinstance(payload.get("user_metadata"), dict) else {}
-    email_verified = bool(payload.get("email_verified") is True or user_metadata.get("email_verified") is True)
-    phone_verified = bool(payload.get("phone_verified") is True or user_metadata.get("phone_verified") is True)
+    # SECURITY: Only trust verified claims from the JWT payload itself (email_verified, phone_verified),
+    # NOT from user_metadata which can be modified by the user via updateUser()
+    email_verified = bool(payload.get("email_verified") is True)
+    phone_verified = bool(payload.get("phone_verified") is True)
 
     display_name = (
         user_metadata.get("full_name")
